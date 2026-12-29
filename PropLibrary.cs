@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -21,6 +23,7 @@ namespace UCHPropLib
         public static bool IsBuilt { get; internal set; }
 
         /// <summary>Adds a prop to the game. Call it from your plugin's Awake.</summary>
+        [MethodImpl(MethodImplOptions.NoInlining)]
         public static void Register(PropDefinition definition)
         {
             if (definition == null)
@@ -29,13 +32,16 @@ namespace UCHPropLib
                 throw new ArgumentException("A prop needs an Id.");
             if (string.IsNullOrWhiteSpace(definition.Template))
                 throw new ArgumentException($"Prop \"{definition.Id}\" needs a Template.");
-            if (definition.Behaviour == null || definition.Behaviour.IsAbstract || !typeof(PropBlock).IsAssignableFrom(definition.Behaviour))
-                throw new ArgumentException($"The Behaviour of prop \"{definition.Id}\" must be a non-abstract subclass of {nameof(PropBlock)}.");
+            if (definition.Behaviour != null && (definition.Behaviour.IsAbstract || !typeof(Placeable).IsAssignableFrom(definition.Behaviour)))
+                throw new ArgumentException($"The Behaviour of prop \"{definition.Id}\" must be a non-abstract subclass of {nameof(PropBlock)} or of its template's class.");
+            if (definition.ConfigurePrefab != null && (definition.Behaviour == null || !typeof(PropBlock).IsAssignableFrom(definition.Behaviour)))
+                throw new ArgumentException($"Prop \"{definition.Id}\" is not a {nameof(PropBlock)}: use {nameof(PropDefinition.Configure)} instead of {nameof(PropDefinition.ConfigurePrefab)}.");
             if (IsBuilt)
                 throw new InvalidOperationException($"Prop \"{definition.Id}\" was registered too late. Register props in your plugin's Awake.");
             if (registered.ContainsKey(definition.Id))
                 throw new ArgumentException($"A prop with the Id \"{definition.Id}\" is already registered.");
 
+            definition.Owner = Assembly.GetCallingAssembly();
             registered.Add(definition.Id, definition);
         }
 
@@ -51,14 +57,15 @@ namespace UCHPropLib
             registered.Remove(definition.Id);
         }
 
-        /// <summary>Identical for two players exactly when they have the same props in the same versions.</summary>
+        /// <summary>Identical for two players exactly when they have the same props, mod versions and shared settings.</summary>
         internal static string Fingerprint
         {
             get
             {
                 if (fingerprint == null || !IsBuilt)
                 {
-                    string all = string.Join("|", registered.Values.Select(prop => prop.Id + "@" + prop.Behaviour.Assembly.GetName().Version));
+                    string all = Plugin.Version + "|" + string.Join("|", registered.Values.Select(prop =>
+                        prop.Id + "@" + prop.Owner.GetName().Version + ":" + prop.LobbyKey));
                     fingerprint = BitConverter.ToString(Hash(all), 0, 4).Replace("-", "").ToLowerInvariant();
                 }
                 return fingerprint;

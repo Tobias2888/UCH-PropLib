@@ -31,17 +31,24 @@ namespace UCHPropLib
             try
             {
                 block.name = definition.Id;
-                PropBlock prop = ReplacePlaceable(block, definition.Behaviour);
-                prop.PropId = definition.Id;
+                Placeable prop = SetBehaviour(block, definition.Behaviour);
+                bool ownLogic = prop is PropBlock;
+                block.AddComponent<ModProp>().Id = definition.Id;
                 prop.Name = definition.Name;
                 prop.TwitchShortName = definition.TwitchName;
-                prop.BaseRarity = definition.Rarity;
+                if (definition.Rarity != PropDefinition.TemplateRarity)
+                    prop.BaseRarity = definition.Rarity;
                 prop.FilterOverride = new Placeable[0];
                 prop.ID = 0;
-                foreach (PlaceableMetadata metadata in block.GetComponents<PlaceableMetadata>())
+                // Some templates are normally part of a level, which stores them differently. Bombs are gone once placed.
+                prop.IsSaveable |= !(prop is Bomb);
+                foreach (PlaceableMetadata metadata in block.GetComponentsInChildren<PlaceableMetadata>(true))
+                {
                     metadata.blockSerializeIndex = index;
+                    metadata.isLevelGeometry = false;
+                }
                 if (definition.Sprite != null)
-                    prop.ArtSprites = UseSprite(prop.ArtSprites, definition.Sprite);
+                    prop.ArtSprites = ownLogic ? UseOnlySprite(prop.transform, prop.ArtSprites, definition.Sprite) : UseSprite(prop, definition.Sprite);
 
                 pickable = Object.Instantiate(template.PickableBlock, container);
                 pickable.name = definition.Id + "_Pick";
@@ -49,11 +56,18 @@ namespace UCHPropLib
                 pickable.blockSerializeIndex = index;
                 Sprite icon = definition.Icon != null ? definition.Icon : definition.Sprite;
                 if (icon != null)
-                    pickable.ArtSprites = UseSprite(pickable.ArtSprites, icon);
+                {
+                    pickable.ArtSprites = UseOnlySprite(pickable.ArtHolderTransform, pickable.ArtSprites, icon);
+                    // The template's animations would put its own artwork back.
+                    if (pickable.animator != null)
+                        pickable.animator.runtimeAnimatorController = null;
+                }
                 SetAssetId(pickable.GetComponent<NetworkIdentity>(), definition.Id);
                 prop.PickableBlock = pickable;
 
-                definition.ConfigurePrefab?.Invoke(prop);
+                definition.Configure?.Invoke(prop);
+                if (ownLogic)
+                    definition.ConfigurePrefab?.Invoke((PropBlock)prop);
                 definition.Index = index;
                 definition.Prefab = prop;
             }
@@ -66,11 +80,22 @@ namespace UCHPropLib
             }
         }
 
-        /// <summary>Swaps the template's Placeable for the mod's class, keeping its settings and everything that points to it.</summary>
-        private static PropBlock ReplacePlaceable(GameObject block, Type behaviour)
+        /// <summary>
+        /// Gives the block the mod's class in place of the template's, keeping its settings and everything that points to
+        /// it. Without a class of the mod's own the template's stays as it is.
+        /// </summary>
+        private static Placeable SetBehaviour(GameObject block, Type behaviour)
         {
             Placeable old = block.GetComponent<Placeable>();
-            var replacement = (PropBlock)block.AddComponent(behaviour);
+            if (behaviour == null)
+                return old;
+            bool ownLogic = typeof(PropBlock).IsAssignableFrom(behaviour);
+            if (!ownLogic && !old.GetType().IsAssignableFrom(behaviour))
+                throw new ArgumentException($"its Behaviour {behaviour.Name} has to be a subclass of {nameof(PropBlock)} or of the template's class {old.GetType().Name}");
+            if (ownLogic && old is MultipieceBlock)
+                throw new ArgumentException($"\"{old.Name}\" consists of several parts that only work together with its own logic. Use another template, or derive the Behaviour from {old.GetType().Name}");
+
+            var replacement = (Placeable)block.AddComponent(behaviour);
             foreach (FieldInfo field in SerializedFields(old.GetType()))
             {
                 if (field.DeclaringType.IsInstanceOfType(replacement))
@@ -97,27 +122,73 @@ namespace UCHPropLib
                     }
                 }
             }
+            if (ownLogic)
+                RemoveHelpers(block, old, replacement);
             Object.DestroyImmediate(old);
+
+            // Templates without logic of their own don't call Act.
+            if (replacement is PropBlock prop && prop.ActUpdateMode == ActiveBlock.ActMode.NEVER)
+                prop.ActUpdateMode = ActiveBlock.ActMode.FIXED;
             return replacement;
         }
 
+        /// <summary>
+        /// Removes the scripts that only serve the template's own logic, such as triggers and receivers of animation
+        /// events. They would fail without it.
+        /// </summary>
+        private static void RemoveHelpers(GameObject block, Placeable old, Placeable replacement)
+        {
+            foreach (MonoBehaviour helper in block.GetComponentsInChildren<MonoBehaviour>(true))
+            {
+                if (helper == null || helper is Placeable || !Fields(helper.GetType()).Any(field => typeof(Placeable).IsAssignableFrom(field.FieldType)
+                        && field.FieldType.IsInstanceOfType(old) && !field.FieldType.IsInstanceOfType(replacement)))
+                    continue;
+                foreach (Animator animator in helper.GetComponents<Animator>())
+                    animator.enabled = false;
+                Object.DestroyImmediate(helper);
+            }
+        }
+
         private static IEnumerable<FieldInfo> SerializedFields(Type type)
+        {
+            return Fields(type).Where(field => !field.IsNotSerialized && !field.IsInitOnly && (field.IsPublic || field.IsDefined(typeof(SerializeField), false)));
+        }
+
+        private static IEnumerable<FieldInfo> Fields(Type type)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
             for (; type != null && type != typeof(MonoBehaviour); type = type.BaseType)
             {
                 foreach (FieldInfo field in type.GetFields(flags))
-                {
-                    if (!field.IsNotSerialized && !field.IsInitOnly && (field.IsPublic || field.IsDefined(typeof(SerializeField), false)))
-                        yield return field;
-                }
+                    yield return field;
             }
         }
 
-        /// <summary>Puts the sprite, centred, on the first renderer and removes the template's other artwork.</summary>
-        private static SpriteRenderer[] UseSprite(SpriteRenderer[] renderers, Sprite sprite)
+        /// <summary>
+        /// Puts the sprite on the first art renderer and blanks the others. They all stay, because the template's logic
+        /// and animations use them.
+        /// </summary>
+        private static SpriteRenderer[] UseSprite(Placeable prop, Sprite sprite)
         {
-            SpriteRenderer main = renderers.First(renderer => renderer != null);
+            SpriteRenderer[] renderers = prop.ArtSprites.Where(renderer => renderer != null).ToArray();
+            if (prop is MultipieceBlock block && block.UseSpriteParts)
+                throw new ArgumentException($"\"{prop.Name}\" is drawn in parts. Set their sprites in {nameof(PropDefinition.Configure)} (Left, Center, Right, Single) instead of using {nameof(PropDefinition.Sprite)}");
+            if (renderers.Length == 0)
+                return UseOnlySprite(prop.transform, renderers, sprite);
+            foreach (SpriteRenderer renderer in renderers)
+                renderer.sprite = renderer == renderers[0] ? sprite : null;
+            return prop.ArtSprites;
+        }
+
+        /// <summary>Puts the sprite, centred, on the first renderer and removes the template's other artwork.</summary>
+        private static SpriteRenderer[] UseOnlySprite(Transform parent, SpriteRenderer[] renderers, Sprite sprite)
+        {
+            SpriteRenderer main = renderers.FirstOrDefault(renderer => renderer != null);
+            if (main == null)
+            {
+                main = new GameObject("Art").AddComponent<SpriteRenderer>();
+                main.transform.SetParent(parent, false);
+            }
             foreach (SpriteRenderer other in renderers)
             {
                 if (other != null && other != main)

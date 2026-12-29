@@ -8,7 +8,10 @@ using Object = UnityEngine.Object;
 
 namespace UCHPropLib
 {
-    /// <summary>Free play inventory: puts each prop on the page of its template, in the biggest gap that is left there.</summary>
+    /// <summary>
+    /// Free play inventory: puts each prop on the page of its template, in the biggest gap that is left there. If
+    /// the inventory doesn't have the template, it takes the first page with a prop of the same category.
+    /// </summary>
     [HarmonyPatch(typeof(InventoryPage), "Awake")]
     internal static class InventoryPatch
     {
@@ -27,8 +30,12 @@ namespace UCHPropLib
             Rect area = Around(entries.Select(entry => BoundsIn(entries[0].transform.parent, entry)).ToList());
             foreach (PropDefinition definition in PropLibrary.Props)
             {
+                if (definition.Prefab == null)
+                    continue;
                 PickableBlock template = entries.Find(entry => entry.placeablePrefab.Name == definition.Template);
-                if (template == null || definition.Prefab == null)
+                if (template == null && !InInventory(__instance, definition.Template))
+                    template = FirstOfCategory(__instance, definition.Prefab.Category);
+                if (template == null || !entries.Contains(template))
                     continue;
                 try
                 {
@@ -49,6 +56,22 @@ namespace UCHPropLib
                     Plugin.Log.LogError($"Could not add \"{definition.Id}\" to the inventory: {e}");
                 }
             }
+        }
+
+        private static IEnumerable<PickableBlock> AllEntries(InventoryPage page)
+        {
+            InventoryBook book = page.GetComponentInParent<InventoryBook>();
+            return (book != null ? book.GetComponentsInChildren<InventoryPage>(true) : new[] { page })
+                .Where(other => other.pageType != InventoryPage.PageTypes.TabletInterface)
+                .SelectMany(other => other.GetComponentsInChildren<PickableBlock>(true))
+                .Where(entry => entry.placeablePrefab != null && entry.gameObject.activeSelf && ModProp.Of(entry.placeablePrefab) == null);
+        }
+
+        private static bool InInventory(InventoryPage page, string name) => AllEntries(page).Any(entry => entry.placeablePrefab.Name == name);
+
+        private static PickableBlock FirstOfCategory(InventoryPage page, Placeable.PieceCategory category)
+        {
+            return AllEntries(page).FirstOrDefault(entry => entry.placeablePrefab.Category == category) ?? AllEntries(page).FirstOrDefault();
         }
 
         /// <summary>The position inside <paramref name="area"/> at which <paramref name="item"/> keeps most distance from everything.</summary>
@@ -154,6 +177,8 @@ namespace UCHPropLib
                 TabletBlock added = Object.Instantiate(source, source.transform.parent);
                 added.name = definition.Id;
                 added.InitializeSprites(definition.Prefab.PickableBlock, tablet.PickableBlockSpriteMaterial);
+                // It removes the clickable areas, and with them any artwork that sits on one.
+                added.ArtSprites = added.ArtSprites.Where(art => art != null).ToArray();
 
                 var position = (RectTransform)added.transform;
                 int column = tiles.Count / __instance.gridHeight;

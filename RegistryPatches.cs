@@ -86,6 +86,24 @@ namespace UCHPropLib
         }
     }
 
+    /// <summary>What a prop spawned during a run doesn't outlive it.</summary>
+    [HarmonyPatch]
+    internal static class RunEndPatch
+    {
+        private static IEnumerable<MethodBase> TargetMethods()
+        {
+            yield return AccessTools.Method(typeof(Placeable), nameof(Placeable.ToPlayMode));
+            yield return AccessTools.Method(typeof(Placeable), "ToPlaceMode");
+            yield return AccessTools.Method(typeof(Placeable), "ToSuddenDeath");
+        }
+
+        private static void Postfix(Placeable __instance)
+        {
+            if (!(__instance is MultipiecePart))
+                ModProp.Of(__instance)?.ClearSpawned();
+        }
+    }
+
     /// <summary>
     /// The built-in rulesets list a frequency for every prop. A ruleset that turns a prop's template off also turns off
     /// the prop, so that a "no traps" ruleset keeps its meaning.
@@ -106,7 +124,8 @@ namespace UCHPropLib
                 {
                     Placeable placeable = PlaceableMetadataList.Instance.allBlockPrefabs[blocks.Count].GetComponent<Placeable>();
                     var data = new GameRulePreset.BlockData(placeable);
-                    if (placeable is PropBlock prop && ruleset.Blocks.Any(block => block.BlockPlaceable != null
+                    ModProp prop = ModProp.Of(placeable);
+                    if (prop != null && ruleset.Blocks.Any(block => block.BlockPlaceable != null
                             && block.BlockPlaceable.Name == prop.Definition.Template && !block.Enabled))
                         data.Frequency = 0;
                     blocks.Add(data);
