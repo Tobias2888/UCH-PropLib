@@ -37,7 +37,7 @@
     <RemoveDir Directories="$(IntermediateOutputPath)package" />
     <Copy SourceFiles="@(PackageFile)" DestinationFolder="$(IntermediateOutputPath)package" />
     <MakeDir Directories="dist" />
-    <ZipDirectory SourceDirectory="$(IntermediateOutputPath)package" DestinationFile="$(MSBuildProjectDirectory)/dist/Tobias-Prop_Library-$(Version).zip" Overwrite="true" />
+    <ZipDirectory SourceDirectory="$(IntermediateOutputPath)package" DestinationFile="$(MSBuildProjectDirectory)/dist/Hofinga-Prop_Library-$(Version).zip" Overwrite="true" />
   </Target>
 
 </Project>

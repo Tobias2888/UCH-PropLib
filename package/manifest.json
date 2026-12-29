@@ -1,8 +1,8 @@
 {
   "name": "Prop_Library",
-  "author": "Tobias",
+  "author": "Hofinga",
   "version_number": "1.0.0",
-  "website_url": "",
+  "website_url": "https://github.com/Tobias2888/UCH-PropLib",
   "description": "Library for mods that add new props (blocks and traps). Adds nothing by itself.",
   "dependencies": ["BepInEx-BepInExPack-5.4.2305"]
 }
