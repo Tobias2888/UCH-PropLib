@@ -38,6 +38,7 @@ namespace UCHPropLib
     internal static class LevelXml
     {
         private const string Block = "block", ModBlock = "modBlock";
+        private const string ShiftAttribute = "modNumberShift";
         private const string Number = "blockID", DataAttribute = "modData", DestinationAttribute = "teleporterDestinationID";
 
         internal static void Write(XmlDocument document)
@@ -45,12 +46,25 @@ namespace UCHPropLib
             foreach (XmlElement element in PropXml.Elements(document, Block))
             {
                 string id = PropXml.IdOf(element, Number);
+                int shift = 0;
                 if (id == null)
-                    continue;
+                {
+                    // Not a number the game knows: another mod may have changed that of a mod prop.
+                    if (!int.TryParse(element.GetAttribute(Number), out int number) || number < RegistryPatch.VanillaCount
+                        || PlaceableMetadataList.Instance.GetPlaceableByIndex(number) != null)
+                        continue;
+                    PropDefinition definition = ModProp.Of(Find(element))?.Definition;
+                    if (definition == null)
+                        continue;
+                    id = definition.Id;
+                    shift = number - definition.Index;
+                }
 
                 XmlElement written = Rename(element, ModBlock);
                 written.SetAttribute(PropXml.IdAttribute, id);
                 written.SetAttribute(Number, PropXml.None);
+                if (shift != 0)
+                    written.SetAttribute(ShiftAttribute, shift.ToString());
 
                 Placeable placeable = Find(written);
                 if (placeable is Teleporter teleporter && teleporter.Destination != null)
@@ -77,18 +91,28 @@ namespace UCHPropLib
             {
                 string id = element.GetAttribute(PropXml.IdAttribute);
                 if (id == "")
+                {
+                    // Without an Id it is not a prop of this library, but one of another mod that had this number.
+                    if (PropXml.IdOf(element, Number) == null)
+                        continue;
+                    missing.Add("number " + element.GetAttribute(Number));
+                    element.ParentNode.RemoveChild(element);
                     continue;
+                }
                 PropDefinition definition = PropLibrary.Find(id);
-                if (definition == null || definition.Index < 0)
+                int.TryParse(element.GetAttribute(ShiftAttribute), out int shift);
+                // A changed number only means something as long as the mod that changed it is there.
+                if (definition == null || definition.Index < 0
+                    || shift != 0 && PlaceableMetadataList.Instance.GetPrefabForPlaceableIndex(definition.Index + shift) == null)
                 {
                     missing.Add(id);
                     element.ParentNode.RemoveChild(element);
                     continue;
                 }
-                (element.Name == Block ? element : Rename(element, Block)).SetAttribute(Number, definition.Index.ToString());
+                (element.Name == Block ? element : Rename(element, Block)).SetAttribute(Number, (definition.Index + shift).ToString());
             }
             if (missing.Count > 0)
-                Plugin.Log.LogWarning($"This level uses props that are not installed: {string.Join(", ", missing)}");
+                Plugin.Log.LogWarning($"This level uses props that are not available: {string.Join(", ", missing)}");
             return resolved;
         }
 
@@ -220,7 +244,12 @@ namespace UCHPropLib
             foreach (XmlElement element in PropXml.Elements(xml, "block"))
             {
                 if (!element.HasAttribute(PropXml.IdAttribute))
+                {
+                    // A block of another mod that had this number when the ruleset was saved.
+                    if (PropXml.IdOf(element, SaveRulesetPatch.Number) != null)
+                        element.SetAttribute(SaveRulesetPatch.Number, PropXml.None);
                     continue;
+                }
                 PropDefinition definition = PropLibrary.Find(element.GetAttribute(PropXml.IdAttribute));
                 element.SetAttribute(SaveRulesetPatch.Number, definition != null ? definition.Index.ToString() : PropXml.None);
             }

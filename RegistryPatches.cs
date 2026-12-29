@@ -11,9 +11,11 @@ namespace UCHPropLib
     [HarmonyPatch(typeof(PlaceableMetadataList), "Awake")]
     internal static class RegistryPatch
     {
-        /// <summary>Number of props the game has without mods. Mod props have this index or a higher one.</summary>
+        /// <summary>Number of props without those of this library, which have this index or a higher one.</summary>
         internal static int VanillaCount { get; private set; } = int.MaxValue;
 
+        /// <summary>Last, because other block mods may rely on their blocks coming right after the game's own.</summary>
+        [HarmonyPriority(Priority.Last)]
         private static void Prefix(PlaceableMetadataList __instance)
         {
             if (PropLibrary.IsBuilt || PlaceableMetadataList.Instance != null)
@@ -21,9 +23,13 @@ namespace UCHPropLib
 
             var blocks = new List<GameObject>(__instance.allBlockPrefabs);
             VanillaCount = blocks.Count;
-            Dictionary<string, Placeable> byName = blocks.Concat(__instance.extraBlocks)
-                .Select(block => block.GetComponent<Placeable>())
-                .ToDictionary(placeable => placeable.Name);
+            var byName = new Dictionary<string, Placeable>();
+            // The game's props come first, so they win if another mod uses one of their names again.
+            foreach (Placeable placeable in blocks.Concat(__instance.extraBlocks).Where(block => block != null).Select(block => block.GetComponent<Placeable>()))
+            {
+                if (placeable != null && placeable.Name != null && !byName.ContainsKey(placeable.Name))
+                    byName.Add(placeable.Name, placeable);
+            }
 
             foreach (PropDefinition definition in PropLibrary.Props.ToArray())
             {
@@ -69,7 +75,7 @@ namespace UCHPropLib
         internal static void Prefix(PlaceableMetadataList __instance)
         {
             PlaceableMetadataList live = PlaceableMetadataList.Instance;
-            if (live != null && __instance != live && __instance.allBlockPrefabs.Length == RegistryPatch.VanillaCount)
+            if (live != null && __instance != live && __instance.allBlockPrefabs.Length < live.allBlockPrefabs.Length)
                 __instance.allBlockPrefabs = live.allBlockPrefabs;
         }
     }
@@ -83,6 +89,17 @@ namespace UCHPropLib
             PlaceableMetadataList list = LobbyManager.instance?.CurrentGameController?.MetaList;
             if (list != null)
                 ListCopyPatch.Prefix(list);
+        }
+    }
+
+    /// <summary>A prop that another mod turned into background decoration must not act.</summary>
+    [HarmonyPatch(typeof(ActiveBlock), nameof(ActiveBlock.Active), MethodType.Setter)]
+    internal static class DecorationPatch
+    {
+        private static void Prefix(ActiveBlock __instance, ref bool value)
+        {
+            if (value && __instance is PropBlock && ModProp.Of(__instance)?.IsDecoration == true)
+                value = false;
         }
     }
 

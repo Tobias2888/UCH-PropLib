@@ -13,6 +13,23 @@ namespace UCHPropLib
 
         public PropDefinition Definition => PropLibrary.Find(Id);
 
+        /// <summary>
+        /// Whether another mod made this prop part of the background. The mod CustomBlocks does that by raising the
+        /// prop's number. A <see cref="PropBlock"/> doesn't act then.
+        /// </summary>
+        public bool IsDecoration => NumberShift != 0;
+
+        /// <summary>By how much another mod changed this prop's number.</summary>
+        internal int NumberShift
+        {
+            get
+            {
+                PlaceableMetadata metadata = GetComponent<PlaceableMetadata>();
+                PropDefinition definition = Definition;
+                return metadata != null && definition != null ? metadata.blockSerializeIndex - definition.Index : 0;
+            }
+        }
+
         /// <summary>The marker of a placed prop or prefab, or null if it is a vanilla one.</summary>
         public static ModProp Of(Placeable placeable)
         {

@@ -142,6 +142,9 @@ that of the affected player) and send the result.
   prop is registered, the library changes the matchmaking key, so you are only matched with players who have the same.
 - Levels and rulesets with modded props also load in the plain game; the modded props are just missing there.
 - Rulesets that switch the template off also start with the new prop off.
+- It runs alongside [CustomBlocks](https://github.com/batram/UCH-CustomBlocks) in local games. Online, some of the
+  blocks of CustomBlocks itself look different to other players. A `PropBlock` that is placed on one of its background
+  layers is only decoration and doesn't act (`ModProp.IsDecoration`).
 - If a prop can't be added, the reason is in BepInEx's log.
 
 ## Install

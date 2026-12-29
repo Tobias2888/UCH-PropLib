@@ -8,7 +8,7 @@ namespace UCHPropLib
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "tobias.uch.proplib";
-        public const string Version = "1.1.0";
+        public const string Version = "1.1.1";
 
         internal static ManualLogSource Log;
 
